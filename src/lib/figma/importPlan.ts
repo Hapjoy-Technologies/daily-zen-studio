@@ -12,6 +12,8 @@ import {
   dzImageUrlForTheme,
 } from './defaults';
 import { extractForTheme, type ExtractedSlot, type StringsJson } from './stringsJson';
+import type { MonthIdMap } from '@/lib/manifest/types';
+import { manifestDateKey } from '@/lib/manifest/build';
 
 export type ImportSlot = {
   /** ISO calendar date — YYYY-MM-DD. */
@@ -95,4 +97,17 @@ export function summarizePlan(plan: ImportPlan): {
     else noContent++;
   }
   return { withContent, noContent };
+}
+
+/**
+ * The card already in the month's draft for each slot ('' when empty).
+ * A slot with no strings.json entry keeps this card rather than going blank,
+ * e.g. a reused card whose frame keeps its original name (`think_1882`) and
+ * whose image is already uploaded.
+ */
+export function draftCardsForPlan(plan: ImportPlan, draft: MonthIdMap | null | undefined): string[] {
+  return plan.slots.map((slot) => {
+    const row = draft?.[manifestDateKey(slot.date)];
+    return row?.[THEME_ORDER.indexOf(slot.theme)] ?? '';
+  });
 }

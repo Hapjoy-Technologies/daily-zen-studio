@@ -33,12 +33,13 @@ import HourglassEmptyRoundedIcon from '@mui/icons-material/HourglassEmptyRounded
 
 import { THEME_ORDER, THEME_LABELS, THEME_TITLES, THEME_DEFAULT_DZTYPE, THEME_DEFAULT_PRIMARY_CTA, type ThemeName } from '@/lib/constants';
 import { daysInMonth, formatMonth } from '@/lib/date';
-import { useMonths } from '@/lib/queries/months';
+import { useMonth, useMonths } from '@/lib/queries/months';
 import { useSaveMonthDraft } from '@/lib/queries/months';
 import { createCard, matchCards, updateCard, type EditableCardFields } from '@/lib/api/cards';
 import type { LibraryCard } from '@/lib/api/types';
 import {
   buildImportPlan,
+  draftCardsForPlan,
   summarizePlan,
   type ImportPlan,
   type ImportSlot,
@@ -62,6 +63,9 @@ type Decision =
   | { kind: 'reuse-update'; card: LibraryCard }
   /** Create a brand-new card from the imported content. */
   | { kind: 'create' }
+  /** No frame for the slot: keep the card already in the month's draft, with
+   *  its existing image (e.g. a reused frame that keeps its original name). */
+  | { kind: 'keep'; cardId: string }
   /** Leave the slot empty (no extracted content or operator override). */
   | { kind: 'skip'; reason: 'no-content' | 'manual' };
 
@@ -149,6 +153,7 @@ export function FigmaImportDialog({
   onClose: () => void;
 }) {
   const months = useMonths();
+  const monthQ = useMonth(year, month, open);
   const saveDraftMut = useSaveMonthDraft(year, month);
 
   const suggested = React.useMemo(
@@ -163,6 +168,8 @@ export function FigmaImportDialog({
   const [startIndexInput, setStartIndexInput] = React.useState<string>('');
   const [plan, setPlan] = React.useState<ImportPlan | null>(null);
   const [decisions, setDecisions] = React.useState<Decision[]>([]);
+  /** Per slot: the card already in the month's draft ('' when empty). */
+  const [draftCards, setDraftCards] = React.useState<string[]>([]);
   const [applyProgress, setApplyProgress] = React.useState<{
     created: number;
     toCreate: number;
@@ -194,6 +201,7 @@ export function FigmaImportDialog({
     setStartIndexInput('');
     setPlan(null);
     setDecisions([]);
+    setDraftCards([]);
     setApplyProgress(null);
     setUploadRows([]);
     setExtras([]);
@@ -253,9 +261,15 @@ export function FigmaImportDialog({
       if (filtered.length > 0) {
         matchResults = await matchCards(filtered.map((f) => f.entry));
       }
+      // The import replaces the whole draft, so read it fresh: slots with no
+      // strings.json entry keep the card already there instead of going blank.
+      const current = await monthQ.refetch();
+      const kept = draftCardsForPlan(builtPlan, current.data?.draft);
 
       const nextDecisions: Decision[] = builtPlan.slots.map((s, i) => {
-        if (!s.extracted.ok) return { kind: 'skip', reason: 'no-content' };
+        if (!s.extracted.ok) {
+          return kept[i] ? { kind: 'keep', cardId: kept[i] } : { kind: 'skip', reason: 'no-content' };
+        }
         const filteredIdx = filtered.findIndex((f) => f.slotIdx === i);
         const hit = filteredIdx >= 0 ? matchResults[filteredIdx] : null;
         if (hit) {
@@ -269,6 +283,7 @@ export function FigmaImportDialog({
       });
 
       setPlan(builtPlan);
+      setDraftCards(kept);
       setDecisions(nextDecisions);
       setStep('preview');
     } catch (e) {
@@ -297,6 +312,8 @@ export function FigmaImportDialog({
         if (matchedCard) next[slotIdx] = { kind: 'reuse', card: matchedCard };
       } else if (value === 'reuse-update') {
         if (matchedCard) next[slotIdx] = { kind: 'reuse-update', card: matchedCard };
+      } else if (value === 'keep') {
+        if (draftCards[slotIdx]) next[slotIdx] = { kind: 'keep', cardId: draftCards[slotIdx] };
       }
       return next;
     });
@@ -354,6 +371,7 @@ export function FigmaImportDialog({
       if (decision.kind === 'reuse') row[themeIdx] = decision.card.cardId;
       else if (decision.kind === 'reuse-update') row[themeIdx] = decision.card.cardId;
       else if (decision.kind === 'create') row[themeIdx] = newCardIds[i] ?? '';
+      else if (decision.kind === 'keep') row[themeIdx] = decision.cardId;
       // 'skip' leaves the slot as the empty placeholder.
     });
 
@@ -510,14 +528,16 @@ export function FigmaImportDialog({
     let reuse = 0;
     let reuseUpdate = 0;
     let create = 0;
+    let keep = 0;
     let skip = 0;
     for (const d of decisions) {
       if (d.kind === 'reuse') reuse++;
       else if (d.kind === 'reuse-update') reuseUpdate++;
       else if (d.kind === 'create') create++;
+      else if (d.kind === 'keep') keep++;
       else skip++;
     }
-    return { reuse, reuseUpdate, create, skip };
+    return { reuse, reuseUpdate, create, keep, skip };
   }, [decisions]);
 
   return (
@@ -599,6 +619,11 @@ export function FigmaImportDialog({
                 <strong>{decisionCounts.reuse}</strong> reuse as-is ·{' '}
                 <strong>{decisionCounts.reuseUpdate}</strong> reuse + update ·{' '}
                 <strong>{decisionCounts.create}</strong> new ·{' '}
+                {decisionCounts.keep > 0 && (
+                  <>
+                    <strong>{decisionCounts.keep}</strong> kept from the draft ·{' '}
+                  </>
+                )}
                 <strong>{decisionCounts.skip}</strong> skipped.
               </Typography>
             </Alert>
@@ -626,6 +651,7 @@ export function FigmaImportDialog({
                       key={`${slot.date}-${slot.theme}`}
                       slot={slot}
                       decision={decisions[i]}
+                      draftCardId={draftCards[i] ?? ''}
                       onChange={(v) => updateDecision(i, v)}
                     />
                   ))}
@@ -788,10 +814,13 @@ export function FigmaImportDialog({
 function SlotRow({
   slot,
   decision,
+  draftCardId,
   onChange,
 }: {
   slot: ImportSlot;
   decision: Decision | undefined;
+  /** The card already in the month's draft for this slot ('' when empty). */
+  draftCardId: string;
   onChange: (value: string) => void;
 }) {
   const day = Number(slot.date.slice(8, 10));
@@ -811,6 +840,8 @@ function SlotRow({
             ? alpha(t.palette.warning.main, 0.08)
             : decision?.kind === 'create'
             ? alpha(t.palette.primary.main, 0.04)
+            : decision?.kind === 'keep'
+            ? alpha(t.palette.success.main, 0.04)
             : empty
             ? alpha(t.palette.text.primary, 0.02)
             : 'transparent',
@@ -838,11 +869,21 @@ function SlotRow({
               ? 'reuse-update'
               : decision?.kind === 'create'
               ? 'create'
+              : decision?.kind === 'keep'
+              ? 'keep'
               : 'skip'
           }
           onChange={(e) => onChange(e.target.value)}
           fullWidth
         >
+          {draftCardId && !slot.extracted.ok && (
+            <MenuItem value="keep">
+              <Stack direction="row" alignItems="center" gap={0.75}>
+                <CheckCircleRoundedIcon fontSize="small" color="success" sx={{ fontSize: 16 }} />
+                <span>Keep draft card</span>
+              </Stack>
+            </MenuItem>
+          )}
           {matchedCard && (
             <MenuItem value="reuse">
               <Stack direction="row" alignItems="center" gap={0.75}>
@@ -907,7 +948,9 @@ function ContentCell({
   if (!slot.extracted.ok) {
     return (
       <Typography variant="caption" color="text.secondary" sx={{ fontStyle: 'italic' }}>
-        (no strings.json entry — slot will stay empty)
+        {decision?.kind === 'keep'
+          ? `No strings.json entry: keeps the card already in the draft (${decision.cardId.slice(0, 8)}) and its existing image`
+          : '(no strings.json entry — slot will stay empty)'}
       </Typography>
     );
   }

@@ -29,7 +29,7 @@ export type UploadTarget = {
  * keeps this in state. We only need the kind here, not the full Decision
  * union, so the helper stays decoupled from LibraryCard typing.
  */
-export type DecisionKind = 'reuse' | 'reuse-update' | 'create' | 'skip';
+export type DecisionKind = 'reuse' | 'reuse-update' | 'create' | 'keep' | 'skip';
 
 export function uploadTargetsFromPlan(
   plan: ImportPlan,
