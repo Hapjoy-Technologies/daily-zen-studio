@@ -35,7 +35,12 @@ export function ExportButton({
 
   function doExport() {
     const manifest = buildManifest(draft);
-    downloadManifest(year, month, manifest);
+    try {
+      downloadManifest(year, month, manifest);
+    } catch (e) {
+      // eslint-disable-next-line no-alert
+      alert(`Cannot export: ${e instanceof Error ? e.message : String(e)}`);
+    }
     setDlg('closed');
   }
 

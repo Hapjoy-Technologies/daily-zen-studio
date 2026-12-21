@@ -305,7 +305,13 @@ export function MonthEditor({ year, month }: { year: number; month: number }) {
       alert(`Cannot ${fileLabel}: ${missing.length} cards are missing from the library.`);
       return false;
     }
-    downloadManifest(year, month, manifest);
+    try {
+      downloadManifest(year, month, manifest);
+    } catch (e) {
+      // eslint-disable-next-line no-alert
+      alert(`Cannot ${fileLabel}: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
     return true;
   }
 
@@ -606,13 +612,13 @@ export function MonthEditor({ year, month }: { year: number; month: number }) {
         <DialogTitle>Publish {formatMonth(year, month)}?</DialogTitle>
         <DialogContent>
           <DialogContentText sx={{ mb: 1 }}>
-            Marks the current draft as published in the database and downloads{' '}
-            <code>
-              {year}_{String(month).padStart(2, '0')}.json
-            </code>
-            . Upload that file to{' '}
-            <code>s3://gratitude-daily-zen/monthly/</code> so the apps see the
-            change.
+            Marks the current draft as published in the database and downloads
+            the two app files. In gratitude-static-content, save{' '}
+            <code>{year}_{String(month).padStart(2, '0')}_en_exp_2.json</code> as{' '}
+            <code>s3/gratitude-daily-zen/{year}/{String(month).padStart(2, '0')}/en_exp_2.json</code>{' '}
+            and <code>{year}_{String(month).padStart(2, '0')}_v2_en.json</code> as{' '}
+            <code>s3/gratitude-daily-zen/v2/{year}/{String(month).padStart(2, '0')}/en.json</code>,
+            then commit and run <code>make sync</code>.
           </DialogContentText>
           {lookupQ.data?.missing && lookupQ.data.missing.length > 0 && (
             <Alert severity="error" sx={{ mt: 2 }} variant="outlined">
